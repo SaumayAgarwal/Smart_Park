@@ -46,6 +46,9 @@ services:
 
   # 4. Node.js + Express Backend
   backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
     image: saumayagrawal/smartpark-backend:latest
     container_name: smartpark-backend
     restart: unless-stopped
@@ -72,6 +75,9 @@ services:
 
   # 5. React Frontend (Vite build → Nginx)
   frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
     image: saumayagrawal/smartpark-frontend:latest
     container_name: smartpark-frontend
     restart: unless-stopped
