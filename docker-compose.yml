@@ -22,7 +22,7 @@ services:
     container_name: smartpark-redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "6380:6379"
 
   # 3. Apache Kafka (KRaft Mode - No ZooKeeper required)
   kafka:
@@ -30,7 +30,7 @@ services:
     container_name: smartpark-kafka
     restart: unless-stopped
     ports:
-      - "9092:9092"
+      - "9094:9092"
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -65,6 +65,7 @@ services:
       - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID:-}
       - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET:-}
       - FAST2SMS_API_KEY=${FAST2SMS_API_KEY:-}
+      - AI_SERVICE_URL=${AI_SERVICE_URL:-http://ai-service:8000}
     depends_on:
       mysql:
         condition: service_healthy
@@ -73,7 +74,34 @@ services:
       kafka:
         condition: service_started
 
-  # 5. React Frontend (Vite build → Nginx)
+  # 5. FastAPI + LangGraph AI Operations & Support Agent
+  ai-service:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+    image: saumayagrawal/smartpark-ai-service:latest
+    container_name: smartpark-ai-service
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - LLM_PROVIDER=${LLM_PROVIDER:-groq}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - GROQ_MODEL=${GROQ_MODEL:-openai/gpt-oss-120b}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.8-flash}
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - LLM_MODEL=${LLM_MODEL:-openai/gpt-oss-120b}
+      - MODEL_VERSION=${MODEL_VERSION:-groq-gpt-oss-120b-v1}
+      - RAG_MIN_SCORE=${RAG_MIN_SCORE:-0.55}
+      - SMARTPARK_BACKEND_URL=http://backend:8080
+      - REDIS_URL=redis://redis:6379/1
+    volumes:
+      - chroma_data:/app/data/chromadb
+    depends_on:
+      - redis
+
+  # 6. React Frontend (Vite build → Nginx)
   frontend:
     build:
       context: ./frontend
@@ -82,9 +110,10 @@ services:
     container_name: smartpark-frontend
     restart: unless-stopped
     ports:
-      - "3000:80"
+      - "3001:80"
     depends_on:
       - backend
 
 volumes:
   mysql_data:
+  chroma_data:

@@ -15,6 +15,7 @@ import { PaymentModal } from './components/driver/PaymentModal';
 import { OwnerDashboard } from './components/owner/OwnerDashboard';
 import { AdminDashboard } from './components/admin/AdminDashboard';
 import { AuthModal } from './components/auth/AuthModal';
+import AiChatWidget from './components/ai/AiChatWidget';
 
 function MainApp() {
   const { user, isAuthenticated } = useAuth();
@@ -184,6 +185,9 @@ function MainApp() {
         booking={activeBookingPendingPayment}
         onPaymentCompleted={handlePaymentCompleted}
       />
+
+      {/* Floating AI Operations & Support Agent Widget */}
+      <AiChatWidget />
     </div>
   );
 }

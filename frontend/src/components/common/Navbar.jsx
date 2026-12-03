@@ -68,6 +68,13 @@ export const Navbar = ({ onOpenAuth, onNavigate, currentTab }) => {
           >
             Pricing
           </button>
+          <button 
+            className="nav-link"
+            style={{ color: 'var(--primary)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+            onClick={() => window.dispatchEvent(new CustomEvent('toggle-ai-chat'))}
+          >
+            🤖 AI Assistant
+          </button>
         </nav>
 
         {/* Auth / Role / Actions */}

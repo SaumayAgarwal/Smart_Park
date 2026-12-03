@@ -2,11 +2,49 @@ const crypto = require('crypto');
 const { prisma } = require('../config/db');
 const { razorpay, keyId, keySecret } = require('../config/razorpay');
 const lockService = require('../services/lockService');
+const { expireStalePendingBookings, HOLD_MINUTES } = require('../services/bookingExpiryService');
 const emailService = require('../services/emailService');
 const smsService = require('../services/smsService');
 const { generateSecureQrToken } = require('../services/qrService');
 const { emitToOwner, emitToDriver } = require('../socket/socketHandler');
 const { publishBookingEvent } = require('../kafka/producer');
+
+async function validateBookingPayable(booking) {
+  if (!booking) {
+    return { ok: false, status: 404, message: 'Booking not found or unauthorized' };
+  }
+  if (booking.status === 'EXPIRED') {
+    return {
+      ok: false,
+      status: 400,
+      message: `This booking hold expired after ${HOLD_MINUTES} minutes without payment. Please create a new booking.`,
+    };
+  }
+  if (booking.status !== 'PAYMENT_PENDING') {
+    return { ok: false, status: 400, message: 'Booking is not in a valid state for payment' };
+  }
+
+  // Secondary capacity/overlap guard in case spot capacity changed or hold state diverged
+  const activeStatuses = ['PENDING', 'PAYMENT_PENDING', 'CONFIRMED', 'ACTIVE', 'EXTENSION_REQUESTED'];
+  const overlappingCount = await prisma.booking.count({
+    where: {
+      id: { not: booking.id },
+      parkingSpotId: booking.parkingSpotId,
+      status: { in: activeStatuses },
+      startTime: { lt: booking.endTime },
+      endTime: { gt: booking.startTime },
+    },
+  });
+  const capacity = booking.parkingSpot?.capacity || 1;
+  if (overlappingCount >= capacity) {
+    return {
+      ok: false,
+      status: 409,
+      message: 'This parking spot is no longer available for the selected time range.',
+    };
+  }
+  return { ok: true };
+}
 
 class PaymentController {
   // POST /api/payments/razorpay/create-order
@@ -20,18 +58,16 @@ class PaymentController {
       }
 
       const id = BigInt(bookingId);
+      await expireStalePendingBookings();
       const driver = await prisma.user.findUnique({ where: { id: driverId } });
       const booking = await prisma.booking.findFirst({
         where: { id, userId: driverId },
         include: { parkingSpot: { include: { owner: true } } },
       });
 
-      if (!booking) {
-        return res.status(404).json({ success: false, message: 'Booking not found or unauthorized' });
-      }
-
-      if (booking.status !== 'PAYMENT_PENDING') {
-        return res.status(400).json({ success: false, message: 'Booking is not in a valid state for payment' });
+      const check = await validateBookingPayable(booking);
+      if (!check.ok) {
+        return res.status(check.status).json({ success: false, message: check.message });
       }
 
       const totalAmount = Number(booking.amount);
@@ -186,22 +222,25 @@ class PaymentController {
       }
 
       const id = BigInt(bookingId);
+      await expireStalePendingBookings();
       const driver = await prisma.user.findUnique({ where: { id: driverId } });
       const booking = await prisma.booking.findFirst({
         where: { id, userId: driverId },
         include: { parkingSpot: { include: { owner: true } } },
       });
 
-      if (!booking) {
-        return res.status(404).json({ success: false, message: 'Booking not found or unauthorized' });
+      const check = await validateBookingPayable(booking);
+      if (!check.ok) {
+        return res.status(check.status).json({ success: false, message: check.message });
       }
 
-      if (booking.status !== 'PAYMENT_PENDING') {
-        return res.status(400).json({ success: false, message: 'Booking is already processed' });
-      }
+      // Verify Signature if using real Razorpay order ID (skip only for dev/mock fallback orders)
+      const isFallbackOrder =
+        !razorpayOrderId ||
+        razorpayOrderId.startsWith('order_dev_') ||
+        razorpayOrderId.startsWith('order_mock_');
 
-      // Verify Signature if using real keys
-      if (!keyId.startsWith('rzp_test_sample') && razorpaySignature) {
+      if (!keyId.startsWith('rzp_test_sample') && !isFallbackOrder && razorpaySignature) {
         const generatedSignature = crypto
           .createHmac('sha256', keySecret)
           .update(`${razorpayOrderId}|${razorpayPaymentId}`)
@@ -322,18 +361,16 @@ class PaymentController {
       const { bookingId, paymentMethod } = req.body;
 
       const id = BigInt(bookingId);
+      await expireStalePendingBookings();
       const driver = await prisma.user.findUnique({ where: { id: driverId } });
       const booking = await prisma.booking.findFirst({
         where: { id, userId: driverId },
         include: { parkingSpot: { include: { owner: true } } },
       });
 
-      if (!booking) {
-        return res.status(404).json({ success: false, message: 'Booking not found or unauthorized' });
-      }
-
-      if (booking.status !== 'PAYMENT_PENDING') {
-        return res.status(400).json({ success: false, message: 'Booking is not in a valid state for payment' });
+      const check = await validateBookingPayable(booking);
+      if (!check.ok) {
+        return res.status(check.status).json({ success: false, message: check.message });
       }
 
       const qrToken = generateSecureQrToken(booking.id, booking.bookingReference);

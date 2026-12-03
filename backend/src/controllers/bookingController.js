@@ -1,5 +1,6 @@
 const { prisma } = require('../config/db');
 const lockService = require('../services/lockService');
+const { expireStalePendingBookings, getLockExpiresAt } = require('../services/bookingExpiryService');
 const smsService = require('../services/smsService');
 const { emitToOwner } = require('../socket/socketHandler');
 const { publishBookingEvent } = require('../kafka/producer');
@@ -40,7 +41,8 @@ class BookingController {
           return res.status(404).json({ success: false, message: 'Parking spot not found' });
         }
 
-        // 3. Overlap check in DB
+        // 3. Auto-expire stale unpaid holds for this spot, then check overlap in DB
+        await expireStalePendingBookings(spotId);
         const activeStatuses = ['PENDING', 'PAYMENT_PENDING', 'CONFIRMED', 'ACTIVE', 'EXTENSION_REQUESTED'];
         const overlappingCount = await prisma.booking.count({
           where: {
@@ -99,6 +101,7 @@ class BookingController {
             driverPhone: booking.user.phone,
             vehicleNumber: booking.vehicleNumber,
             vehicleType: booking.vehicleType,
+            lockExpiresAt: getLockExpiresAt(booking.createdAt),
             createdAt: booking.createdAt,
           },
         });
@@ -114,6 +117,7 @@ class BookingController {
   // GET /api/bookings/my
   async getMyBookings(req, res, next) {
     try {
+      await expireStalePendingBookings();
       const driverId = req.user.id;
       const bookings = await prisma.booking.findMany({
         where: { userId: driverId },
@@ -146,6 +150,7 @@ class BookingController {
         operatingHours: b.parkingSpot.operatingHours,
         latitude: b.parkingSpot.latitude,
         longitude: b.parkingSpot.longitude,
+        lockExpiresAt: ['PENDING', 'PAYMENT_PENDING'].includes(b.status) ? getLockExpiresAt(b.createdAt) : null,
         createdAt: b.createdAt,
       }));
 
@@ -235,6 +240,13 @@ class BookingController {
         return res.status(404).json({ success: false, message: 'Booking not found' });
       }
 
+      if (!['CONFIRMED', 'ACTIVE'].includes(booking.status)) {
+        return res.status(400).json({
+          success: false,
+          message: `Only CONFIRMED or ACTIVE bookings can be extended (current status: ${booking.status}).`,
+        });
+      }
+
       const updated = await prisma.booking.update({
         where: { id },
         data: {
@@ -313,11 +325,16 @@ class BookingController {
         include: {
           parkingSpot: { include: { owner: true } },
           user: true,
+          payments: { where: { status: 'SUCCESS' } },
         },
       });
 
       if (!booking) {
         return res.status(404).json({ success: false, message: 'Booking not found' });
+      }
+
+      if (booking.status === 'CANCELLED') {
+        return res.status(400).json({ success: false, message: 'Booking is already cancelled' });
       }
 
       const isDriver = booking.userId === userId;
@@ -330,8 +347,12 @@ class BookingController {
       let cancellationFee = 0.0;
       let refundAmount = 0.0;
 
-      // Refund calculation if booking was CONFIRMED
-      if (isDriver && booking.status === 'CONFIRMED' && booking.amount) {
+      // Refund calculation for any paid booking (CONFIRMED, EXTENSION_REQUESTED, or has SUCCESS payment)
+      const isPaidBooking =
+        ['CONFIRMED', 'EXTENSION_REQUESTED'].includes(booking.status) ||
+        (Array.isArray(booking.payments) && booking.payments.length > 0);
+
+      if (isDriver && isPaidBooking && booking.amount) {
         const now = new Date();
         const startTime = new Date(booking.startTime);
         const totalAmount = Number(booking.amount);
@@ -420,7 +441,8 @@ class BookingController {
           vehicleNumber: updated.vehicleNumber,
           vehicleType: updated.vehicleType,
           extensionHours: updated.extensionHours,
-          cancellationFee: updated.cancellationFee ? Number(updated.cancellationFee) : null,
+          cancellationFee: updated.cancellationFee ? Number(updated.cancellationFee) : 0.0,
+          refundAmount,
           createdAt: updated.createdAt,
         },
       });

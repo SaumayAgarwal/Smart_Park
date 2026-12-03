@@ -10,10 +10,17 @@ build/
 
 # Environment variables & secrets
 .env
+**/.env
 .env.local
 .env.development.local
 .env.test.local
 .env.production.local
+
+# Python / AI Service caches & local vector store
+__pycache__/
+*.py[cod]
+.pytest_cache/
+ai-service/data/chromadb/
 
 # Logs
 npm-debug.log*

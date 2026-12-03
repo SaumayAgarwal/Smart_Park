@@ -47,21 +47,45 @@ enum PaymentStatus {
   REFUNDED
 }
 
-model User {
-  id            BigInt        @id @default(autoincrement())
-  name          String        @db.VarChar(255)
-  email         String        @unique @db.VarChar(255)
-  password      String        @db.VarChar(255)
-  phone         String?       @db.VarChar(255)
-  role          Role
-  profileImage  String?       @map("profile_image") @db.VarChar(255)
-  walletBalance Decimal       @default(0.00) @map("wallet_balance") @db.Decimal(10, 2)
-  enabled       Boolean       @default(true)
-  createdAt     DateTime      @default(now()) @map("created_at")
-  updatedAt     DateTime      @updatedAt @map("updated_at")
+enum SupportTicketCategory {
+  BOOKING
+  PAYMENT
+  REFUND
+  PARKING
+  TECHNICAL
+  OTHER
+}
 
-  parkingSpots  ParkingSpot[]
-  bookings      Booking[]
+enum SupportTicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum SupportTicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  ESCALATED
+}
+
+model User {
+  id             BigInt          @id @default(autoincrement())
+  name           String          @db.VarChar(255)
+  email          String          @unique @db.VarChar(255)
+  password       String          @db.VarChar(255)
+  phone          String?         @db.VarChar(255)
+  role           Role
+  profileImage   String?         @map("profile_image") @db.VarChar(255)
+  walletBalance  Decimal         @default(0.00) @map("wallet_balance") @db.Decimal(10, 2)
+  enabled        Boolean         @default(true)
+  createdAt      DateTime        @default(now()) @map("created_at")
+  updatedAt      DateTime        @updatedAt @map("updated_at")
+
+  parkingSpots   ParkingSpot[]
+  bookings       Booking[]
+  supportTickets SupportTicket[]
 
   @@map("users")
 }
@@ -94,26 +118,27 @@ model ParkingSpot {
 }
 
 model Booking {
-  id               BigInt        @id @default(autoincrement())
-  userId           BigInt        @map("user_id")
-  parkingSpotId    BigInt        @map("parking_spot_id")
-  startTime        DateTime      @map("start_time")
-  endTime          DateTime      @map("end_time")
-  amount           Decimal       @db.Decimal(10, 2)
-  status           BookingStatus @default(PENDING)
-  bookingReference String        @unique @map("booking_reference") @db.VarChar(255)
-  qrCode           String?       @unique @map("qr_code") @db.VarChar(255)
-  vehicleNumber    String?       @map("vehicle_number") @db.VarChar(255)
-  vehicleType      String?       @map("vehicle_type") @db.VarChar(255)
-  extensionHours   Int?          @map("extension_hours")
-  cancellationFee  Decimal?      @map("cancellation_fee") @db.Decimal(10, 2)
-  createdAt        DateTime      @default(now()) @map("created_at")
-  updatedAt        DateTime      @updatedAt @map("updated_at")
+  id               BigInt          @id @default(autoincrement())
+  userId           BigInt          @map("user_id")
+  parkingSpotId    BigInt          @map("parking_spot_id")
+  startTime        DateTime        @map("start_time")
+  endTime          DateTime        @map("end_time")
+  amount           Decimal         @db.Decimal(10, 2)
+  status           BookingStatus   @default(PENDING)
+  bookingReference String          @unique @map("booking_reference") @db.VarChar(255)
+  qrCode           String?         @unique @map("qr_code") @db.VarChar(255)
+  vehicleNumber    String?         @map("vehicle_number") @db.VarChar(255)
+  vehicleType      String?         @map("vehicle_type") @db.VarChar(255)
+  extensionHours   Int?            @map("extension_hours")
+  cancellationFee  Decimal?        @map("cancellation_fee") @db.Decimal(10, 2)
+  createdAt        DateTime        @default(now()) @map("created_at")
+  updatedAt        DateTime        @updatedAt @map("updated_at")
 
-  user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  parkingSpot      ParkingSpot   @relation(fields: [parkingSpotId], references: [id], onDelete: Cascade)
+  user             User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parkingSpot      ParkingSpot     @relation(fields: [parkingSpotId], references: [id], onDelete: Cascade)
   payments         Payment[]
   reviews          Review[]
+  supportTickets   SupportTicket[]
 
   @@map("bookings")
 }
@@ -142,4 +167,24 @@ model Review {
   booking   Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
 
   @@map("reviews")
+}
+
+model SupportTicket {
+  id           BigInt                @id @default(autoincrement())
+  userId       BigInt                @map("user_id")
+  bookingId    BigInt?               @map("booking_id")
+  category     SupportTicketCategory @default(OTHER)
+  priority     SupportTicketPriority @default(MEDIUM)
+  description  String                @db.Text
+  aiSummary    String?               @map("ai_summary") @db.Text
+  aiConfidence Float?                @map("ai_confidence")
+  status       SupportTicketStatus   @default(OPEN)
+  createdAt    DateTime              @default(now()) @map("created_at")
+  updatedAt    DateTime              @updatedAt @map("updated_at")
+  resolvedAt   DateTime?             @map("resolved_at")
+
+  user         User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  booking      Booking?              @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+
+  @@map("support_tickets")
 }

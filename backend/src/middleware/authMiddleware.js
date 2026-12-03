@@ -44,4 +44,31 @@ async function authenticateToken(req, res, next) {
   }
 }
 
-module.exports = { authenticateToken };
+async function optionalAuth(req, res, next) {
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.substring(7) : null;
+
+  if (!token) {
+    req.user = { id: 0, name: 'Guest User', email: 'guest@smartpark.com', role: 'DRIVER', walletBalance: 0 };
+    return next();
+  }
+
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    const email = decoded.sub || decoded.email || decoded.username;
+    if (email) {
+      const user = await prisma.user.findUnique({ where: { email } });
+      if (user && user.enabled) {
+        req.user = user;
+        return next();
+      }
+    }
+  } catch (err) {
+    // fallback to guest
+  }
+
+  req.user = { id: 0, name: 'Guest User', email: 'guest@smartpark.com', role: 'DRIVER', walletBalance: 0 };
+  next();
+}
+
+module.exports = { authenticateToken, optionalAuth };
