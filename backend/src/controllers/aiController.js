@@ -1,6 +1,7 @@
 const http = require('http');
+const https = require('https');
 
-const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
+const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://localhost:8000').replace(/\/+$/, '');
 
 class AiController {
   // POST /api/ai/chat
@@ -33,11 +34,13 @@ class AiController {
 
       const parsedUrl = new URL(`${AI_SERVICE_URL}/api/chat`);
       const authHeader = req.headers['authorization'] || '';
+      const isHttps = parsedUrl.protocol === 'https:';
+      const transport = isHttps ? https : http;
 
       const options = {
         hostname: parsedUrl.hostname,
-        port: parsedUrl.port || (parsedUrl.protocol === 'https:' ? 443 : 80),
-        path: parsedUrl.pathname,
+        port: parsedUrl.port || (isHttps ? 443 : 80),
+        path: parsedUrl.pathname + (parsedUrl.search || ''),
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -49,7 +52,7 @@ class AiController {
         timeout: 60000,
       };
 
-      const aiReq = http.request(options, (aiRes) => {
+      const aiReq = transport.request(options, (aiRes) => {
         let responseBody = '';
         aiRes.on('data', (chunk) => {
           responseBody += chunk;
