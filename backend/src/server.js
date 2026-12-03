@@ -1,4 +1,8 @@
+const path = require('path');
 require('dotenv').config();
+require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
+require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
+require('dotenv').config({ path: '/etc/secrets/.env' });
 const { exec } = require('child_process');
 const http = require('http');
 const express = require('express');
@@ -10,6 +14,7 @@ const { seedDatabase } = require('./config/seed');
 const { initSocket } = require('./socket/socketHandler');
 const { connectProducer } = require('./kafka/producer');
 const { startConsumer } = require('./kafka/consumer');
+const { startBookingExpiryScheduler } = require('./services/bookingExpiryService');
 const { errorHandler } = require('./middleware/errorHandler');
 
 // Route Imports
@@ -22,9 +27,39 @@ const checkInRoutes = require('./routes/checkInRoutes');
 const walletRoutes = require('./routes/walletRoutes');
 const reviewRoutes = require('./routes/reviewRoutes');
 const adminRoutes = require('./routes/adminRoutes');
+const supportRoutes = require('./routes/supportRoutes');
+const aiRoutes = require('./routes/aiRoutes');
+
+
+const {
+  client,
+  httpRequestsTotal,
+  httpRequestDuration,
+} = require('./config/metrics');
+
+
+
 
 const app = express();
 const server = http.createServer(app);
+
+const { monitorEventLoopDelay } = require('node:perf_hooks');
+
+const eventLoopMonitor = monitorEventLoopDelay({
+    resolution: 20
+});
+
+eventLoopMonitor.enable();
+
+setInterval(() => {
+    console.log(
+        `[EVENT LOOP] p95=${(
+            eventLoopMonitor.percentile(95) / 1e6
+        ).toFixed(2)}ms`
+    );
+
+    eventLoopMonitor.reset();
+}, 5000);
 
 // Initialize Socket.IO
 const io = new Server(server, {
@@ -36,6 +71,47 @@ const io = new Server(server, {
 });
 
 initSocket(io);
+
+
+
+
+app.get('/metrics', async (req, res) => {
+  res.set('Content-Type', client.register.contentType);
+  res.end(await client.register.metrics());
+});
+
+
+app.use((req, res, next) => {
+  const start = process.hrtime.bigint();
+
+  res.on('finish', () => {
+    const duration =
+      Number(process.hrtime.bigint() - start) / 1e9;
+
+    const route = req.route?.path || req.path;
+
+    httpRequestsTotal.inc({
+      method: req.method,
+      route,
+      status_code: res.statusCode,
+    });
+
+    httpRequestDuration.observe(
+      {
+        method: req.method,
+        route,
+        status_code: res.statusCode,
+      },
+      duration
+    );
+  });
+
+  next();
+});
+
+
+
+
 
 // Global Middlewares
 app.use(cors({ origin: '*' }));
@@ -59,6 +135,11 @@ app.get('/api/health', (req, res) => {
   });
 });
 
+
+
+
+
+
 // API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/parking', publicParkingRoutes);
@@ -69,6 +150,8 @@ app.use('/api/owner/scan', checkInRoutes);
 app.use('/api/wallet', walletRoutes);
 app.use('/api/reviews', reviewRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/support', supportRoutes);
+app.use('/api/ai', aiRoutes);
 
 // Error Handling Middleware
 app.use(errorHandler);
@@ -98,6 +181,7 @@ async function startServer() {
       } catch (sErr) {
         console.warn('Seed notice:', sErr.message);
       }
+      startBookingExpiryScheduler(30000);
     });
   } catch (err) {
     console.warn('⚠️ Database connection warning:', err.message);

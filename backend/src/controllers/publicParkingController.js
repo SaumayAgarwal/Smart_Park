@@ -1,4 +1,6 @@
 const { prisma } = require('../config/db');
+const { performance } = require('node:perf_hooks');
+const { expireStalePendingBookings } = require('../services/bookingExpiryService');
 
 const EARTH_RADIUS_KM = 6371.0;
 
@@ -19,165 +21,338 @@ function calculateHaversineDistance(lat1, lon1, lat2, lon2) {
 
 class PublicParkingController {
   // GET /api/parking/nearby
-  async searchNearbyParking(req, res, next) {
-    try {
-      const lat = parseFloat(req.query.latitude);
-      const lon = parseFloat(req.query.longitude);
-      const radiusKm = parseFloat(req.query.radiusKm || '5.0');
-      const maxPrice = req.query.maxPrice ? parseFloat(req.query.maxPrice) : null;
-      const covered = req.query.covered === 'true' ? true : req.query.covered === 'false' ? false : null;
-      const security = req.query.security === 'true' ? true : req.query.security === 'false' ? false : null;
-      const evCharging = req.query.evCharging === 'true' ? true : req.query.evCharging === 'false' ? false : null;
+  // GET /api/parking/nearby
+async searchNearbyParking(req, res, next) {
+  try {
+    const requestStart = process.hrtime.bigint();
 
-      if (isNaN(lat) || isNaN(lon)) {
-        return res.status(400).json({ success: false, message: 'Latitude and Longitude are required' });
-      }
+    const lat = parseFloat(req.query.latitude);
+    const lon = parseFloat(req.query.longitude);
+    const radiusKm = parseFloat(req.query.radiusKm || '10.0');
+    const searchTerm = req.query.query || req.query.search || req.query.city || '';
 
-      // 1. Calculate Bounding Box
+    const maxPrice = req.query.maxPrice
+      ? parseFloat(req.query.maxPrice)
+      : null;
+
+    const covered =
+      req.query.covered === 'true'
+        ? true
+        : req.query.covered === 'false'
+          ? false
+          : null;
+
+    const security =
+      req.query.security === 'true'
+        ? true
+        : req.query.security === 'false'
+          ? false
+          : null;
+
+    const evCharging =
+      req.query.evCharging === 'true'
+        ? true
+        : req.query.evCharging === 'false'
+          ? false
+          : null;
+
+    const hasCoords = !isNaN(lat) && !isNaN(lon);
+
+    let whereClause = {
+      status: 'AVAILABLE',
+      ...(maxPrice !== null && {
+        pricePerHour: { lte: maxPrice },
+      }),
+      ...(covered !== null && { covered }),
+      ...(security !== null && { securityAvailable: security }),
+      ...(evCharging !== null && { evChargingAvailable: evCharging }),
+    };
+
+    if (hasCoords) {
       const latDelta = radiusKm / 111.0;
       const lonDelta = radiusKm / (111.0 * Math.cos((lat * Math.PI) / 180));
-
-      const minLat = lat - latDelta;
-      const maxLat = lat + latDelta;
-      const minLon = lon - lonDelta;
-      const maxLon = lon + lonDelta;
-
-      // 2. Fetch spots within bounding box from DB
-      const spots = await prisma.parkingSpot.findMany({
-        where: {
-          status: 'AVAILABLE',
-          latitude: { gte: minLat, lte: maxLat },
-          longitude: { gte: minLon, lte: maxLon },
-          ...(maxPrice !== null && { pricePerHour: { lte: maxPrice } }),
-          ...(covered === true && { covered: true }),
-          ...(security === true && { securityAvailable: true }),
-          ...(evCharging === true && { evChargingAvailable: true }),
-        },
-      });
-
-      const now = new Date();
-      const activeStatuses = ['PENDING', 'PAYMENT_PENDING', 'CONFIRMED', 'ACTIVE'];
-
-      // 3. Filter with exact Haversine distance and compute real-time capacity
-      const results = [];
-      for (const spot of spots) {
-        const exactDistance = calculateHaversineDistance(lat, lon, spot.latitude, spot.longitude);
-        if (exactDistance > radiusKm) continue;
-
-        // Count overlapping active bookings right now
-        const activeBookingsCount = await prisma.booking.count({
-          where: {
-            parkingSpotId: spot.id,
-            status: { in: activeStatuses },
-            startTime: { lte: now },
-            endTime: { gte: now },
-          },
-        });
-
-        const totalCapacity = spot.capacity || 1;
-        const available = Math.max(0, totalCapacity - activeBookingsCount);
-
-        if (available > 0) {
-          results.push({
-            id: Number(spot.id),
-            title: spot.title,
-            address: spot.address,
-            city: spot.city,
-            latitude: spot.latitude,
-            longitude: spot.longitude,
-            pricePerHour: Number(spot.pricePerHour),
-            peakPricePerHour: spot.peakPricePerHour ? Number(spot.peakPricePerHour) : null,
-            capacity: spot.capacity,
-            availableSpots: available,
-            covered: spot.covered,
-            securityAvailable: spot.securityAvailable,
-            evChargingAvailable: spot.evChargingAvailable,
-            imageUrl: spot.imageUrl,
-            operatingHours: spot.operatingHours,
-            distanceKm: Math.round(exactDistance * 10) / 10,
-          });
-        }
-      }
-
-      results.sort((a, b) => a.distanceKm - b.distanceKm);
-
-      res.json({
-        success: true,
-        message: `Found ${results.length} parking spots nearby`,
-        data: results,
-      });
-    } catch (err) {
-      next(err);
+      whereClause.latitude = { gte: lat - latDelta, lte: lat + latDelta };
+      whereClause.longitude = { gte: lon - lonDelta, lte: lon + lonDelta };
+    } else if (searchTerm) {
+      whereClause.OR = [
+        { title: { contains: searchTerm } },
+        { address: { contains: searchTerm } },
+        { city: { contains: searchTerm } },
+        { description: { contains: searchTerm } },
+      ];
     }
-  }
 
-  // GET /api/parking/:id
-  async getParkingDetails(req, res, next) {
-    try {
-      const id = BigInt(req.params.id);
-      const userLat = req.query.userLat ? parseFloat(req.query.userLat) : null;
-      const userLon = req.query.userLon ? parseFloat(req.query.userLon) : null;
+    const parkingQueryStart = process.hrtime.bigint();
+    const spots = await prisma.parkingSpot.findMany({
+      where: whereClause,
+      take: 20,
+    });
 
-      const spot = await prisma.parkingSpot.findUnique({
-        where: { id },
+    const parkingQueryTime =
+      Number(process.hrtime.bigint() - parkingQueryStart) / 1e6;
+
+    // Calculate distance if coordinates were provided
+    const nearbySpots = [];
+    for (const spot of spots) {
+      const exactDistance = hasCoords
+        ? calculateHaversineDistance(lat, lon, spot.latitude, spot.longitude)
+        : 0.0;
+
+      if (!hasCoords || exactDistance <= radiusKm) {
+        nearbySpots.push({
+          spot,
+          distance: exactDistance,
+        });
+      }
+    }
+
+    // If no nearby spots, return immediately.
+    if (nearbySpots.length === 0) {
+      return res.json({
+        success: true,
+        message: 'Found 0 parking spots nearby',
+        data: [],
       });
+    }
 
-      if (!spot) {
-        return res.status(404).json({ success: false, message: 'Parking spot not found' });
-      }
+    // --------------------------------------------------
+    // 4. Get booking counts for ALL spots in ONE query
+    // --------------------------------------------------
 
-      let distance = 0.0;
-      if (userLat !== null && userLon !== null) {
-        distance = calculateHaversineDistance(userLat, userLon, spot.latitude, spot.longitude);
-      }
+    const now = new Date();
+    await expireStalePendingBookings();
 
-      const now = new Date();
-      const activeStatuses = ['PENDING', 'PAYMENT_PENDING', 'CONFIRMED', 'ACTIVE'];
+    const activeStatuses = [
+      'PENDING',
+      'PAYMENT_PENDING',
+      'CONFIRMED',
+      'ACTIVE',
+    ];
 
-      const activeBookingsCount = await prisma.booking.count({
-        where: {
-          parkingSpotId: spot.id,
-          status: { in: activeStatuses },
-          startTime: { lte: now },
-          endTime: { gte: now },
+    const spotIds = nearbySpots.map(({ spot }) => spot.id);
+
+    const bookingQueryStart = process.hrtime.bigint();
+
+    const bookingCounts = await prisma.booking.groupBy({
+      by: ['parkingSpotId'],
+
+      where: {
+        parkingSpotId: {
+          in: spotIds,
         },
-      });
+
+        status: {
+          in: activeStatuses,
+        },
+
+        startTime: {
+          lte: now,
+        },
+
+        endTime: {
+          gte: now,
+        },
+      },
+
+      _count: {
+        _all: true,
+      },
+    });
+
+    const bookingQueryTime =
+      Number(process.hrtime.bigint() - bookingQueryStart) / 1e6;
+
+    // --------------------------------------------------
+    // 5. Convert booking counts into a Map
+    // --------------------------------------------------
+
+    const bookingCountMap = new Map();
+
+    for (const item of bookingCounts) {
+      bookingCountMap.set(
+        String(item.parkingSpotId),
+        item._count._all
+      );
+    }
+
+    // --------------------------------------------------
+    // 6. Build final response
+    // --------------------------------------------------
+
+    const results = [];
+
+    for (const { spot, distance } of nearbySpots) {
+      const activeBookingsCount =
+        bookingCountMap.get(String(spot.id)) || 0;
 
       const totalCapacity = spot.capacity || 1;
-      const available = Math.max(0, totalCapacity - activeBookingsCount);
 
-      res.json({
-        success: true,
-        message: 'Fetched parking details successfully',
-        data: {
-          id: Number(spot.id),
-          title: spot.title,
-          description: spot.description,
-          address: spot.address,
-          city: spot.city,
-          latitude: spot.latitude,
-          longitude: spot.longitude,
-          pricePerHour: Number(spot.pricePerHour),
-          peakPricePerHour: spot.peakPricePerHour ? Number(spot.peakPricePerHour) : null,
-          capacity: spot.capacity,
-          availableSpots: available,
-          covered: spot.covered,
-          securityAvailable: spot.securityAvailable,
-          evChargingAvailable: spot.evChargingAvailable,
-          imageUrl: spot.imageUrl,
-          operatingHours: spot.operatingHours,
-          distanceKm: Math.round(distance * 10) / 10,
-        },
+      const available = Math.max(
+        0,
+        totalCapacity - activeBookingsCount
+      );
+
+      if (available <= 0) {
+        continue;
+      }
+
+      results.push({
+        id: Number(spot.id),
+        title: spot.title,
+        address: spot.address,
+        city: spot.city,
+
+        latitude: spot.latitude,
+        longitude: spot.longitude,
+
+        pricePerHour: Number(spot.pricePerHour),
+
+        peakPricePerHour: spot.peakPricePerHour
+          ? Number(spot.peakPricePerHour)
+          : null,
+
+        capacity: spot.capacity,
+        availableSpots: available,
+
+        covered: spot.covered,
+        securityAvailable: spot.securityAvailable,
+        evChargingAvailable: spot.evChargingAvailable,
+
+        imageUrl: spot.imageUrl,
+        operatingHours: spot.operatingHours,
+
+        distanceKm:
+          Math.round(distance * 10) / 10,
       });
-    } catch (err) {
-      next(err);
     }
+
+    // Closest parking first
+    results.sort(
+      (a, b) => a.distanceKm - b.distanceKm
+    );
+
+    const totalTime =
+      Number(process.hrtime.bigint() - requestStart) / 1e6;
+
+    console.log(
+      `[PERF] nearby ` +
+      `spots=${spots.length} ` +
+      `nearby=${nearbySpots.length} ` +
+      `parkingQuery=${parkingQueryTime.toFixed(2)}ms ` +
+      `bookingQuery=${bookingQueryTime.toFixed(2)}ms ` +
+      `total=${totalTime.toFixed(2)}ms`
+    );
+
+    res.json({
+      success: true,
+      message: `Found ${results.length} parking spots nearby`,
+      data: results,
+    });
+
+  } catch (err) {
+    next(err);
   }
+}
+
+
+ // GET /api/parking/:id
+async getParkingDetails(req, res, next) {
+  try {
+    const id = BigInt(req.params.id);
+    const userLat = req.query.userLat ? parseFloat(req.query.userLat) : null;
+    const userLon = req.query.userLon ? parseFloat(req.query.userLon) : null;
+
+    // Start performance measurement
+    const requestStart = performance.now();
+
+    // Query 1: Fetch parking spot
+    const parkingQueryStart = performance.now();
+
+    const spot = await prisma.parkingSpot.findUnique({
+      where: { id },
+    });
+
+    const parkingQueryEnd = performance.now();
+
+    if (!spot) {
+      return res.status(404).json({
+        success: false,
+        message: 'Parking spot not found'
+      });
+    }
+
+    let distance = 0.0;
+    if (userLat !== null && userLon !== null) {
+      distance = calculateHaversineDistance(
+        userLat,
+        userLon,
+        spot.latitude,
+        spot.longitude
+      );
+    }
+
+    const now = new Date();
+    const activeStatuses = [
+      'PENDING',
+      'PAYMENT_PENDING',
+      'CONFIRMED',
+      'ACTIVE'
+    ];
+
+    // Query 2: Count active bookings
+    const bookingQueryStart = performance.now();
+
+    const activeBookingsCount = await prisma.booking.count({
+      where: {
+        parkingSpotId: spot.id,
+        status: { in: activeStatuses },
+        startTime: { lte: now },
+        endTime: { gte: now },
+      },
+    });
+
+    const bookingQueryEnd = performance.now();
+
+    const requestEnd = performance.now();
+
+    const totalCapacity = spot.capacity || 1;
+    const available = Math.max(0, totalCapacity - activeBookingsCount);
+
+    res.json({
+      success: true,
+      message: 'Fetched parking details successfully',
+      data: {
+        id: Number(spot.id),
+        title: spot.title,
+        description: spot.description,
+        address: spot.address,
+        city: spot.city,
+        latitude: spot.latitude,
+        longitude: spot.longitude,
+        pricePerHour: Number(spot.pricePerHour),
+        peakPricePerHour: spot.peakPricePerHour
+          ? Number(spot.peakPricePerHour)
+          : null,
+        capacity: spot.capacity,
+        availableSpots: available,
+        covered: spot.covered,
+        securityAvailable: spot.securityAvailable,
+        evChargingAvailable: spot.evChargingAvailable,
+        imageUrl: spot.imageUrl,
+        operatingHours: spot.operatingHours,
+        distanceKm: Math.round(distance * 10) / 10,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
 
   // GET /api/parking/:id/availability
   async getSpotAvailability(req, res, next) {
     try {
       const id = BigInt(req.params.id);
+      await expireStalePendingBookings(id);
       const now = new Date();
       const activeStatuses = ['PENDING', 'PAYMENT_PENDING', 'CONFIRMED', 'ACTIVE', 'EXTENSION_REQUESTED'];
 

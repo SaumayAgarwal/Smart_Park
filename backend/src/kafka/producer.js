@@ -60,9 +60,14 @@ async function publishPaymentEvent(eventType, payload) {
   return publishEvent('smartpark.payment.events', eventType, payload);
 }
 
+async function publishAiAuditEvent(eventType, payload) {
+  return publishEvent('smartpark.ai.events', eventType, payload);
+}
+
 module.exports = {
   connectProducer,
   publishEvent,
   publishBookingEvent,
   publishPaymentEvent,
+  publishAiAuditEvent,
 };

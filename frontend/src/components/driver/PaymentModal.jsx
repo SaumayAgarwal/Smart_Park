@@ -32,8 +32,13 @@ export const PaymentModal = ({ isOpen, onClose, booking, onPaymentCompleted }) =
     if (booking.lockExpiresAt) {
       const expires = new Date(booking.lockExpiresAt).getTime();
       const now = new Date().getTime();
-      const diff = Math.max(0, Math.floor((expires - now) / 1000));
-      initialSeconds = diff > 0 ? diff : 300;
+      const diff = Math.floor((expires - now) / 1000);
+      if (diff <= 0) {
+        addToast('This booking hold expired after 5 minutes without payment. Please create a new booking.', 'error');
+        onClose();
+        return;
+      }
+      initialSeconds = diff;
     }
     setSecondsRemaining(initialSeconds);
 

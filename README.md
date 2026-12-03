@@ -1,17 +1,19 @@
-# 🚗 SmartPark — Smart Urban Parking Platform
+# 🚗 SmartPark — Smart Urban Parking & AI Operations Platform
 
 <div align="center">
 
 ![SmartPark Banner](https://images.unsplash.com/photo-1506521781263-d8422e82f27a?auto=format&fit=crop&w=1200&q=80)
 
-**A full-stack, production-ready event-driven parking management platform**  
-built with Node.js · Express · Prisma · React 19 · MySQL · Redis · Apache Kafka · Socket.IO · Docker
+**A full-stack, enterprise-grade AI-enabled parking marketplace & operations platform**  
+built with FastAPI · LangChain · LangGraph · ChromaDB · Node.js · Express · Prisma · React 19 · MySQL · Redis · Apache Kafka · Prometheus · Docker
 
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=flat-square&logo=fastapi)](https://fastapi.tiangolo.com/)
+[![LangGraph](https://img.shields.io/badge/LangGraph-0.2.40-blue?style=flat-square)](https://langchain-ai.github.io/langgraph/)
+[![ChromaDB](https://img.shields.io/badge/ChromaDB-0.5.15-orange?style=flat-square)](https://www.trychroma.com/)
 [![Node.js](https://img.shields.io/badge/Node.js-20.x-green?style=flat-square&logo=nodedotjs)](https://nodejs.org/)
 [![Express](https://img.shields.io/badge/Express-4.x-black?style=flat-square&logo=express)](https://expressjs.com/)
 [![Prisma](https://img.shields.io/badge/Prisma-5.x-blue?style=flat-square&logo=prisma)](https://www.prisma.io/)
 [![React](https://img.shields.io/badge/React-19-blue?style=flat-square&logo=react)](https://react.dev/)
-[![Socket.IO](https://img.shields.io/badge/Socket.IO-4.x-black?style=flat-square&logo=socketdotio)](https://socket.io/)
 [![Apache Kafka](https://img.shields.io/badge/Apache%20Kafka-KRaft-black?style=flat-square&logo=apachekafka)](https://kafka.apache.org/)
 [![Redis](https://img.shields.io/badge/Redis-7.2-red?style=flat-square&logo=redis)](https://redis.io/)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker)](https://www.docker.com/)
@@ -22,7 +24,24 @@ built with Node.js · Express · Prisma · React 19 · MySQL · Redis · Apache 
 
 ## 📖 Overview
 
-**SmartPark** connects **space owners** who want to monetise unused parking spots with **drivers** looking for hassle-free urban parking. The platform handles everything end-to-end — spot discovery via interactive maps, real-time availability calendars, concurrency-safe booking, Razorpay & wallet split payments, QR pass entry/exit verification, and event-driven notifications (Socket.IO, SMS, and HTML Emails).
+**SmartPark** connects **space owners** who want to monetise unused parking spots with **drivers** looking for hassle-free urban parking, powered by an autonomous, safety-critical **AI Operations & Support Agent**. The platform handles everything end-to-end — spot discovery, real-time availability, concurrency-safe booking, Razorpay & wallet split payments, QR check-in/out, event-driven notifications (Socket.IO, SMS, Emails), and an intelligent AI assistant capable of answering policy questions with ChromaDB RAG, executing controlled API operations, and enforcing deterministic human confirmation guardrails.
+
+---
+
+## 🤖 SmartPark AI Operations & Support Agent
+
+SmartPark features a production-ready, interview-grade AI agent orchestrating operations:
+* **LangChain + LangGraph Architecture**: LangChain handles LLM abstraction (Groq `openai/gpt-oss-120b` with automatic `openai/gpt-oss-20b` fallback via `ChatOpenAI`, plus optional Gemini/OpenAI providers, structured output schemas, and prompts) while LangGraph orchestrates the deterministic multi-step state graph workflow.
+* **13 Typed SmartPark Tools**: Controlled read and mutation tools for parking search, spot details, owner management, booking creation/cancellation/extension, wallet checks, payment status, and support tickets.
+* **Deterministic Guardrail Pipeline**:
+  - **ToolInputValidator**: Prompt injection sanitization and schema parameter verification.
+  - **AuthorizationGuard**: Pre-flight RBAC and cross-user data isolation.
+  - **RiskEngine**: Automatic classification into `LOW`, `MEDIUM`, and `HIGH` risk tiers.
+  - **ConfirmationStateMachine**: Human-in-the-Loop pause and resume gate (300s TTL, SHA-256 request hash, idempotency keys).
+  - **ResultValidator**: Post-execution state verification before formulating verified responses.
+* **Grounded RAG Knowledge Base**: 5 comprehensive policy documents indexed in ChromaDB vector store with normalized similarity scoring and citation tags.
+* **35-Case Evaluation Suite**: Rigorous automated benchmark evaluating Intent Accuracy, Tool Selection, 100% Security Rejection, Confirmation Triggers, and Escalation.
+* **Observability & Telemetry**: Prometheus metrics (`/metrics`) and structured JSON audit logging for full operational compliance.
 
 ---
 
@@ -138,48 +157,47 @@ cd SmartPark
 ### 2. Configure Environment Variables
 Create a `.env` file in the project root:
 ```env
-# Database
-DATABASE_URL="mysql://root:Neetesh@2005@mysql:3306/smartpark_db"
-
-# Redis & Kafka
+# Database & Cache
+DATABASE_URL="mysql://root:your_db_password@mysql:3306/smartpark_db"
 REDIS_HOST="redis"
 REDIS_PORT=6379
 KAFKA_BROKER="kafka:9092"
 
-# Security
+# Security & Credentials
 JWT_SECRET="your_custom_jwt_secret_key"
-
-# Nodemailer (Gmail SMTP — App Password)
 MAIL_USERNAME="your_email@gmail.com"
 MAIL_PASSWORD="your_gmail_app_password"
-
-# Razorpay
 RAZORPAY_KEY_ID="rzp_test_xxxxxx"
 RAZORPAY_KEY_SECRET="xxxxxx"
-
-# SMS Gateway (Fast2SMS)
 FAST2SMS_API_KEY="your_fast2sms_api_key"
+
+# AI Operations Agent (Groq default, Gemini/OpenAI optional)
+LLM_PROVIDER=groq
+GROQ_MODEL=openai/gpt-oss-120b
+GROQ_API_KEY="your_groq_api_key"
+AI_SERVICE_URL="http://ai-service:8000"
 ```
 
 ### 3. Build & Launch the Application
 ```bash
-docker-compose up --build -d
+docker compose up --build -d
 ```
 
-This starts 5 containers:
+This starts 6 containers:
 | Container Name | Service | Access Port |
 |---|---|---|
 | `smartpark-mysql` | MySQL 8.0 Database | `3307` |
-| `smartpark-redis` | Redis Cache & Distributed Lock | `6379` |
-| `smartpark-kafka` | Apache Kafka Broker | `9092` |
+| `smartpark-redis` | Redis Cache & Distributed Lock | `6380` |
+| `smartpark-kafka` | Apache Kafka Broker | `9094` |
 | `smartpark-backend` | Node.js Express API & Socket.IO | `8080` |
-| `smartpark-frontend` | React UI + Nginx Reverse Proxy | **`3000`** |
+| `smartpark-ai-service` | FastAPI LangGraph Groq AI Agent | `8000` |
+| `smartpark-frontend` | React UI + Nginx Reverse Proxy | `3001` |
 
 ### 4. Access the Application
-Open your browser and navigate to:
-```
-http://localhost:3000
-```
+- Web UI: [http://localhost:3001](http://localhost:3001)
+- Backend API: [http://localhost:8080](http://localhost:8080)
+- AI Service Docs: [http://localhost:8000/docs](http://localhost:8000/docs)
+- Prometheus Metrics: [http://localhost:8000/metrics](http://localhost:8000/metrics)
 
 ---
 

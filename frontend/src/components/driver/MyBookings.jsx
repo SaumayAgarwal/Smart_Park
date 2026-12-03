@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { QrCode, Star, Clock, Calendar, CheckCircle2, AlertCircle, Loader2, Navigation, Car, PlusCircle, XCircle, TimerReset, Wallet } from 'lucide-react';
+import { QrCode, Star, Clock, Calendar, CheckCircle2, AlertCircle, Loader2, Navigation, Car, PlusCircle, XCircle, TimerReset, Wallet, CreditCard } from 'lucide-react';
 import { bookingService } from '../../services/bookingService';
 import { reviewService } from '../../services/reviewService';
 import { LoadingSpinner } from '../common/LoadingSpinner';
 import { EmptyState } from '../common/EmptyState';
 import { Modal } from '../common/Modal';
 import { QrTicketModal } from './QrTicketModal';
+import { PaymentModal } from './PaymentModal';
 import { useToast } from '../../context/ToastContext';
 
 const STATUS_COLORS = {
@@ -26,6 +27,7 @@ export const MyBookings = () => {
   const [loading, setLoading] = useState(true);
   const [walletBalance, setWalletBalance] = useState(null);
   const [selectedBookingForQr, setSelectedBookingForQr] = useState(null);
+  const [selectedBookingForPayment, setSelectedBookingForPayment] = useState(null);
 
   // Review state
   const [reviewBookingId, setReviewBookingId] = useState(null);
@@ -312,6 +314,16 @@ export const MyBookings = () => {
                       <Navigation size={14} /> Navigate
                     </a>
 
+                    {/* Complete Payment for Pending Bookings */}
+                    {(b.status === 'PAYMENT_PENDING' || b.status === 'PENDING') && (
+                      <button
+                        className="btn btn-primary btn-sm"
+                        onClick={() => setSelectedBookingForPayment(b)}
+                      >
+                        <CreditCard size={14} /> Pay Now
+                      </button>
+                    )}
+
                     {/* View QR Pass */}
                     {(b.status === 'CONFIRMED' || b.status === 'ACTIVE') && (
                       <button className="btn btn-primary btn-sm" onClick={() => setSelectedBookingForQr(b)}>
@@ -360,6 +372,18 @@ export const MyBookings = () => {
         isOpen={!!selectedBookingForQr}
         onClose={() => setSelectedBookingForQr(null)}
         booking={selectedBookingForQr}
+      />
+
+      {/* Complete Payment Modal */}
+      <PaymentModal
+        isOpen={!!selectedBookingForPayment}
+        onClose={() => setSelectedBookingForPayment(null)}
+        booking={selectedBookingForPayment}
+        onPaymentCompleted={() => {
+          setSelectedBookingForPayment(null);
+          fetchBookings();
+          fetchWalletBalance();
+        }}
       />
 
       {/* Extension Request Modal */}

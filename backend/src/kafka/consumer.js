@@ -11,7 +11,7 @@ async function startConsumer() {
     console.log('✅ Apache Kafka Consumer connected (Group: smartpark-notification-group)');
 
     await consumer.subscribe({
-      topics: ['smartpark.booking.events', 'smartpark.payment.events'],
+      topics: ['smartpark.booking.events', 'smartpark.payment.events', 'smartpark.ai.events'],
       fromBeginning: false,
     });
 
@@ -132,6 +132,24 @@ async function startConsumer() {
                   refundAmount,
                 });
               }
+              break;
+            }
+
+            case 'AI_CRITICAL_ESCALATION': {
+              const { userId, userEmail, reason, ticketId } = data;
+              console.log(`[Kafka Consumer] 🚨 AI Critical Escalation for User ${userId} (${userEmail}): ${reason}`);
+              if (userEmail) {
+                emitToOwner(userEmail, 'SUPPORT_TICKET_UPDATE', {
+                  type: 'ESCALATION',
+                  message: `Your urgent support request (Ticket #${ticketId || 'Pending'}) has been escalated to supervisor.`,
+                });
+              }
+              break;
+            }
+
+            case 'PAYMENT_FAILED_REPEATED': {
+              const { userId, bookingId, error } = data;
+              console.log(`[Kafka Consumer] 💳 Repeated payment failure detected for User ${userId}. Alerting support.`);
               break;
             }
 
